@@ -9,7 +9,12 @@
 
 const stripe = require('stripe')(process.env.STRIPE_SECRET_KEY);
 
-const CLOUD_BASE = 'https://res.cloudinary.com/dxthbasef/image/upload/';
+const CLOUD_BASE = 'https://ik.imagekit.io/y5261gogg/';
+
+// ImageKit delivers transforms as a path segment and forces downloads via a
+// query flag (no Cloudinary-style '/upload/' segment to splice into).
+const toPreviewUrl = (url) => url.replace(CLOUD_BASE, `${CLOUD_BASE}tr:w-600,c-at_max,f-auto/`);
+const toDownloadUrl = (url) => `${url}${url.includes('?') ? '&' : '?'}ik-attachment=true`;
 
 const json = (statusCode, body) => ({
   statusCode,
@@ -57,8 +62,8 @@ exports.handler = async (event) => {
     const meta = session.metadata || {};
     const photos = photoUrlsFromMetadata(meta).map(url => ({
       name: url.split('/').pop().replace(/\.[^.]+$/, ''),
-      preview: url.replace('/upload/', '/upload/w_600,c_limit,f_auto,q_auto/'),
-      download: url.replace('/upload/', '/upload/fl_attachment/'),
+      preview: toPreviewUrl(url),
+      download: toDownloadUrl(url),
     }));
 
     if (!photos.length) return json(404, { error: 'No photos found for this order.' });

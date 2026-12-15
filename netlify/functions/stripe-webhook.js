@@ -89,7 +89,9 @@ exports.handler = async (event) => {
     // Parse all photo URLs if this is a bundle purchase
     // New format: photo IDs split across photos_0, photos_1, ... (Stripe's
     // 500-character metadata limit). Old format: a JSON list in photoUrls.
-    const CLOUD_BASE = 'https://res.cloudinary.com/dxthbasef/image/upload/';
+    const CLOUD_BASE = 'https://ik.imagekit.io/y5261gogg/';
+    // ImageKit forces a download via a query flag, not a Cloudinary-style '/upload/' segment.
+    const toDownloadUrl = (url) => `${url}${url.includes('?') ? '&' : '?'}ik-attachment=true`;
     let allPhotoUrls = [];
     const chunkCount = parseInt(session.metadata.photos_chunks || '0');
     if (chunkCount > 0) {
@@ -106,10 +108,10 @@ exports.handler = async (event) => {
     }
     if (!allPhotoUrls.length) allPhotoUrls = [photoUrl];
 
-    // Build Cloudinary force-download URLs
+    // Build force-download URLs
     const downloadLinks = allPhotoUrls.map(url => ({
       url,
-      download: url.replace('/upload/', '/upload/fl_attachment/'),
+      download: toDownloadUrl(url),
       name: url.split('/').pop().replace(/\.[^.]+$/, ''),
     }));
 
@@ -133,7 +135,7 @@ exports.handler = async (event) => {
             <img src="${photoUrl}" alt="${photoName}" style="max-width:100%;max-height:400px;object-fit:cover;border:1px solid #e8e7e2;" />
           </div>
           <div style="text-align:center;margin:2rem 0;">
-            <a href="${downloadLinks[0]?.download || photoUrl.replace('/upload/', '/upload/fl_attachment/')}"
+            <a href="${downloadLinks[0]?.download || toDownloadUrl(photoUrl)}"
                style="display:inline-block;padding:0.9rem 2.5rem;background:#1c1c1b;color:white;text-decoration:none;font-size:0.78rem;font-weight:500;letter-spacing:0.14em;text-transform:uppercase;">
               Download Your Photo
             </a>

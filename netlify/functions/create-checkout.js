@@ -1,8 +1,8 @@
 const stripe = require('stripe')(process.env.STRIPE_SECRET_KEY);
 const { verifyToken, checkPassword } = require('../lib/athlete-token');
 
-// Only photos hosted in the JoFliks Cloudinary account can be sold.
-const CLOUD_BASE = 'https://res.cloudinary.com/dxthbasef/image/upload/';
+// Only photos hosted in the JoFliks ImageKit account can be sold.
+const CLOUD_BASE = 'https://ik.imagekit.io/y5261gogg/';
 
 // Athlete bundle tiers. The server picks the price from the photo count,
 // so the browser can't choose a cheaper tier than it qualifies for.
