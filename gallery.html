@@ -546,6 +546,7 @@
     <div style="padding:1.2rem 2.5rem;background:#f7f5f0;border-bottom:1px solid #e8e7e2;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:0.5rem;">
       <p id="album-desc" style="font-size:0.85rem;color:#4a4a47;margin:0;">Browse and click any photo to purchase.</p>
       <span id="album-price-badge" style="font-size:0.78rem;color:#737370;font-weight:500;">$15 per photo — instant email delivery</span>
+      <button id="download-all-btn" onclick="downloadAllPhotos()" style="display:none;padding:0.65rem 1.4rem;font-family:inherit;font-size:0.72rem;font-weight:500;letter-spacing:0.12em;text-transform:uppercase;background:#1c1c1b;color:white;border:none;border-radius:2px;cursor:pointer;">Download All</button>
     </div>
 
     <!-- Bulk importer -->
@@ -7196,6 +7197,12 @@
       if (grid) grid.style.display = 'block';
       document.getElementById('album-desc').textContent = albumLabel + ' — click any photo to ' + (currentAlbumPrice === 0 ? 'download for free.' : 'purchase for $' + currentAlbumPrice + '.');
       document.getElementById('album-price-badge').textContent = currentAlbumPrice === 0 ? 'FREE download' : ('$' + currentAlbumPrice + ' per photo — instant email delivery');
+      // Free albums: show Download All, hide the owner tools (showAthleteGen checks this too)
+      var isFreeAlbum = currentAlbumPrice === 0;
+      document.getElementById('bulk-importer').style.display = isFreeAlbum ? 'none' : 'block';
+      var allBtn = document.getElementById('download-all-btn');
+      allBtn.style.display = isFreeAlbum ? 'inline-block' : 'none';
+      if (!_zipBusy) allBtn.textContent = downloadAllLabel();
       updateBreadcrumb();
       history.replaceState(null, '', '#' + albumId);
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -7305,6 +7312,107 @@
       }
     }
 
+    // ---- DOWNLOAD ALL (free albums) ----
+    // Fetches every original and packs them into one ZIP in the visitor's browser.
+    var _zipBusy = false;
+
+    function albumPhotoUrls() {
+      return Array.prototype.map.call(
+        document.querySelectorAll('#album-' + currentAlbum + ' .photo-card img'),
+        function(img) { return img.getAttribute('src').split('?')[0]; });
+    }
+
+    function downloadAllLabel() {
+      return 'Download All (' + albumPhotoUrls().length + ' photos)';
+    }
+
+    var _crcTable = null;
+    function crc32(bytes) {
+      if (!_crcTable) {
+        _crcTable = new Uint32Array(256);
+        for (var n = 0; n < 256; n++) {
+          var c = n;
+          for (var k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+          _crcTable[n] = c >>> 0;
+        }
+      }
+      var crc = 0xFFFFFFFF;
+      for (var i = 0; i < bytes.length; i++) crc = _crcTable[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+      return (crc ^ 0xFFFFFFFF) >>> 0;
+    }
+
+    // Plain ZIP without compression (JPEGs are already compressed).
+    function buildZip(files) {
+      var enc = new TextEncoder(), now = new Date();
+      var time = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
+      var date = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+      var parts = [], central = [], offset = 0, centralSize = 0;
+      files.forEach(function(f) {
+        var name = enc.encode(f.name), crc = crc32(f.data), size = f.data.length;
+        var h = new DataView(new ArrayBuffer(30));
+        h.setUint32(0, 0x04034b50, true); h.setUint16(4, 20, true); h.setUint16(6, 0x0800, true);
+        h.setUint16(10, time, true); h.setUint16(12, date, true); h.setUint32(14, crc, true);
+        h.setUint32(18, size, true); h.setUint32(22, size, true); h.setUint16(26, name.length, true);
+        parts.push(h.buffer, name, f.data);
+        var d = new DataView(new ArrayBuffer(46));
+        d.setUint32(0, 0x02014b50, true); d.setUint16(4, 20, true); d.setUint16(6, 20, true);
+        d.setUint16(8, 0x0800, true); d.setUint16(12, time, true); d.setUint16(14, date, true);
+        d.setUint32(16, crc, true); d.setUint32(20, size, true); d.setUint32(24, size, true);
+        d.setUint16(28, name.length, true); d.setUint32(42, offset, true);
+        central.push(d.buffer, name);
+        offset += 30 + name.length + size;
+        centralSize += 46 + name.length;
+      });
+      var e = new DataView(new ArrayBuffer(22));
+      e.setUint32(0, 0x06054b50, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true);
+      e.setUint32(12, centralSize, true); e.setUint32(16, offset, true);
+      return new Blob(parts.concat(central, [e.buffer]), { type: 'application/zip' });
+    }
+
+    async function fetchOriginal(url) {
+      for (var attempt = 1; ; attempt++) {
+        try {
+          var r = await fetch(url + '?tr=orig-true');
+          if (!r.ok) throw new Error('HTTP ' + r.status);
+          return new Uint8Array(await r.arrayBuffer());
+        } catch (err) {
+          if (attempt >= 3) throw err;
+        }
+      }
+    }
+
+    async function downloadAllPhotos() {
+      if (_zipBusy || currentAlbumPrice !== 0) return;
+      var urls = albumPhotoUrls();
+      if (!urls.length) return;
+      var btn = document.getElementById('download-all-btn');
+      var zipName = 'JoFliks - ' + currentAlbumLabel.replace(/[\\/:*?"<>|]/g, '-') + '.zip';
+      _zipBusy = true; btn.disabled = true;
+      var files = new Array(urls.length), next = 0, done = 0;
+      btn.textContent = 'Preparing 0 of ' + urls.length + '…';
+      async function worker() {
+        while (next < urls.length) {
+          var i = next++;
+          files[i] = { name: decodeURIComponent(urls[i].split('/').pop()), data: await fetchOriginal(urls[i]) };
+          done++;
+          btn.textContent = 'Preparing ' + done + ' of ' + urls.length + '…';
+        }
+      }
+      try {
+        await Promise.all([1, 2, 3, 4, 5, 6].map(worker));
+        var href = URL.createObjectURL(buildZip(files));
+        var a = document.createElement('a');
+        a.href = href; a.download = zipName;
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(function() { URL.revokeObjectURL(href); }, 60000);
+      } catch (err) {
+        console.error(err);
+        alert('The download did not finish. Please check your connection and try again.');
+      }
+      _zipBusy = false; btn.disabled = false;
+      btn.textContent = downloadAllLabel();
+    }
+
     // ---- BULK IMPORTER ----
     // Owner password is checked by the server, never stored in this page.
     var _ownerPassword = null;
@@ -7376,7 +7484,7 @@
     // Called from openAlbum — show the generator panel
     function showAthleteGen() {
       var panel = document.getElementById('athlete-gen');
-      if (panel) panel.style.display = 'block';
+      if (panel) panel.style.display = currentAlbumPrice === 0 ? 'none' : 'block';
       // Reset result row whenever album changes
       var result = document.getElementById('athlete-gen-result');
       if (result) result.style.display = 'none';
